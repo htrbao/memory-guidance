@@ -123,15 +123,6 @@ class GR00TTransform(InvertibleModalityTransform):
     state_horizon: int
     action_horizon: int
 
-    per_frame_vlm: bool = Field(
-        default=False,
-        description="Encode each frame of a multi-frame video window as its own Eagle "
-        "conversation (one backbone pass per frame) instead of all frames in one. The "
-        "backbone batch becomes [B*T, ...], frames in temporal order within each sample, the "
-        "last one being the current frame. Used by the AG residual memory model, whose "
-        "present-only v_ref must see exactly the current frame's tokens.",
-    )
-
     max_length: int = 512
     embodiment_tag: EmbodimentTag | None = None
 
@@ -189,11 +180,7 @@ class GR00TTransform(InvertibleModalityTransform):
         images = batch["images"]  # [V, T, C, H, W]
         images.shape[0]
 
-        # One conversation for the whole window, or (per_frame_vlm) one per frame.
-        if self.per_frame_vlm:
-            image_groups = [images[:, t] for t in range(images.shape[1])]  # each [V, C, H, W]
-        else:
-            image_groups = [rearrange(images, "v t c h w -> (t v) c h w")]
+        np_images = rearrange(images, "v t c h w -> (t v) c h w")
         text_content = []
 
         # handle language
@@ -202,25 +189,21 @@ class GR00TTransform(InvertibleModalityTransform):
             lang = lang[0]
         text_content.append({"type": "text", "text": lang})
 
-        text_list, image_inputs, video_inputs = [], [], None
-        for np_images in image_groups:
-            eagle_images = [Image.fromarray(np.transpose(v, (1, 2, 0))) for v in np_images]
-            eagle_image = [{"type": "image", "image": img} for img in eagle_images]
-            eagle_conversation = [
-                {
-                    "role": "user",
-                    "content": eagle_image + text_content,
-                }
-            ]
-            text_list.append(
-                self.eagle_processor.apply_chat_template(
-                    eagle_conversation, tokenize=False, add_generation_prompt=True
-                )
+        eagle_images = [Image.fromarray(np.transpose(v, (1, 2, 0))) for v in np_images]
+        eagle_image = [{"type": "image", "image": img} for img in eagle_images]
+        eagle_conversation = [
+            {
+                "role": "user",
+                "content": eagle_image + text_content,
+            }
+        ]
+
+        text_list = [
+            self.eagle_processor.apply_chat_template(
+                eagle_conversation, tokenize=False, add_generation_prompt=True
             )
-            group_images, video_inputs = self.eagle_processor.process_vision_info(
-                eagle_conversation
-            )
-            image_inputs += group_images
+        ]
+        image_inputs, video_inputs = self.eagle_processor.process_vision_info(eagle_conversation)
         eagle_content = {
             "image_inputs": image_inputs,
             "video_inputs": video_inputs,

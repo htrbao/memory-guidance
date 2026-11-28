@@ -37,9 +37,7 @@ class TrainRunner:
         training_args: TrainingArguments,
         train_dataset: LeRobotSingleDataset | LeRobotMixtureDataset,
         resume_from_checkpoint: bool = False,
-        trainer_cls=DualBrainTrainer,
     ):
-        self.trainer_cls = trainer_cls
         self.training_args = training_args
         self.output_dir = Path(training_args.output_dir)
         self.exp_cfg_dir = self.output_dir / "experiment_cfg"
@@ -142,7 +140,7 @@ class TrainRunner:
             )
 
         # Create the trainer
-        trainer = self.trainer_cls(
+        trainer = DualBrainTrainer(
             model=model,
             args=training_args,
             train_dataset=train_dataset,
